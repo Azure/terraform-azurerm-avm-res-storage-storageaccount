@@ -3,6 +3,7 @@ kind: Component
 metadata:
   name: terraform-azurerm-avm-res-storage-storageaccount
   team: infrastructure-platform
+  tier: tier-3
   lifecycle: production
 spec:
   type: library
