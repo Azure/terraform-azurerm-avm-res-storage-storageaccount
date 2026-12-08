@@ -84,6 +84,27 @@ run "bypass_none_emits_string_none" {
   }
 }
 
+run "bypass_values_emitted_in_azure_canonical_order" {
+  command = plan
+
+  variables {
+    network_rules = {
+      bypass         = ["AzureServices", "Logging", "Metrics"]
+      default_action = "Deny"
+    }
+  }
+
+  assert {
+    condition     = azapi_resource.this.body.properties.networkAcls.bypass == "Logging, Metrics, AzureServices"
+    error_message = "Expected bypass values to be emitted in Azure canonical order"
+  }
+  providers = {
+    azapi  = azapi
+    random = random
+    time   = time
+  }
+}
+
 run "ip_rules_mapped_to_action_allow" {
   command = plan
 

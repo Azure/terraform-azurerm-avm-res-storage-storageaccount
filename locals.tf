@@ -1,4 +1,6 @@
 locals {
+  network_rules_bypass_preferred_order = ["Logging", "Metrics", "AzureServices", "None"]
+
   # Azure Files identity-based auth mapping
   azure_files_identity_based_authentication = var.azure_files_authentication == null ? null : {
     directoryServiceOptions = var.azure_files_authentication.directory_type
@@ -41,7 +43,14 @@ locals {
   )
   # Network ACLs mapping
   network_acls = var.network_rules == null ? null : {
-    bypass        = var.network_rules.bypass == null ? null : (length(var.network_rules.bypass) == 0 ? "None" : join(", ", tolist(var.network_rules.bypass)))
+    bypass = var.network_rules.bypass == null ? null : (
+      length(var.network_rules.bypass) == 0 ?
+      "None" :
+      join(", ", concat(
+        [for bypass in local.network_rules_bypass_preferred_order : bypass if contains(var.network_rules.bypass, bypass)],
+        [for bypass in tolist(var.network_rules.bypass) : bypass if !contains(local.network_rules_bypass_preferred_order, bypass)]
+      ))
+    )
     defaultAction = var.network_rules.default_action
     ipRules       = var.network_rules.ip_rules == null ? null : [for ip in var.network_rules.ip_rules : { value = ip, action = "Allow" }]
     virtualNetworkRules = var.network_rules.virtual_network_subnet_ids == null ? null : [
