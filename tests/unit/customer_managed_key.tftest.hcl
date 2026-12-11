@@ -138,12 +138,16 @@ run "update_existing_cmk_state" {
     customer_managed_key = {
       key_vault_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cmk-test/providers/Microsoft.KeyVault/vaults/kv-cmk-test"
       key_name              = "storage"
+      key_version           = "version2"
       user_assigned_identity = {
         resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cmk-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-cmk"
       }
     }
     managed_identities = {
       user_assigned_resource_ids = ["/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cmk-test/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-cmk"]
+    }
+    network_rules = {
+      bypass = toset(["AzureServices", "Logging", "Metrics"])
     }
     tags = {
       regression = "cmk-update"
@@ -152,12 +156,52 @@ run "update_existing_cmk_state" {
 
   assert {
     condition     = azapi_resource.this.id == run.seed_existing_cmk_state.resource_id
-    error_message = "An existing CMK account must be updated in place."
+    error_message = "The module must remain bound to the seeded azapi_resource.this state address."
   }
 
   assert {
     condition     = !can(azapi_resource.this.body.properties.encryption.keySource) && !can(azapi_resource.this.body.properties.encryption.identity) && !can(azapi_resource.this.body.properties.encryption.keyvaultproperties)
     error_message = "The first PUT from pre-existing CMK state must not send an incomplete CMK block or reset key selection."
+  }
+
+  assert {
+    condition     = azapi_resource.this.body.properties.networkAcls.bypass == "Logging, Metrics, AzureServices" && azapi_resource.this.tags.regression == "cmk-update"
+    error_message = "In-place updates on a CMK account must still apply canonical network_rules.bypass order and tag changes."
+  }
+
+  assert {
+    condition     = azapi_update_resource.customer_managed_key[0].body.properties.encryption.keySource == "Microsoft.Keyvault" && azapi_update_resource.customer_managed_key[0].body.properties.encryption.keyvaultproperties.keyversion == "version2" && azapi_update_resource.customer_managed_key[0].body.properties.encryption.identity.userAssignedIdentity == tolist(var.managed_identities.user_assigned_resource_ids)[0]
+    error_message = "Key rotation on an existing CMK account must update the separate CMK PATCH with the new key version and identity."
+  }
+  providers = {
+    azapi  = azapi
+    random = random
+    time   = time
+  }
+}
+
+run "switch_existing_cmk_to_system_assigned_and_versionless" {
+  command   = plan
+  state_key = "existing_cmk"
+
+  variables {
+    customer_managed_key = {
+      key_vault_resource_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-cmk-test/providers/Microsoft.KeyVault/vaults/kv-cmk-test"
+      key_name              = "storage"
+    }
+    managed_identities = {
+      system_assigned = true
+    }
+  }
+
+  assert {
+    condition     = !can(azapi_resource.this.body.properties.encryption.keySource) && !can(azapi_resource.this.body.properties.encryption.identity) && !can(azapi_resource.this.body.properties.encryption.keyvaultproperties)
+    error_message = "Switching CMK identity must still omit key selection from the storage account PUT."
+  }
+
+  assert {
+    condition     = azapi_update_resource.customer_managed_key[0].body.properties.encryption.identity == null && azapi_update_resource.customer_managed_key[0].body.properties.encryption.keyvaultproperties.keyversion == null
+    error_message = "Switching to system-assigned identity and versionless key must clear userAssignedIdentity and keyversion in the CMK PATCH."
   }
   providers = {
     azapi  = azapi
@@ -177,7 +221,7 @@ run "remove_cmk_configuration" {
   }
 
   assert {
-    condition     = !can(azapi_resource.this.body.properties.encryption.keySource) && length(azapi_update_resource.customer_managed_key) == 0
+    condition     = !can(azapi_resource.this.body.properties.encryption.keySource) && !can(azapi_resource.this.body.properties.encryption.identity) && !can(azapi_resource.this.body.properties.encryption.keyvaultproperties) && length(azapi_update_resource.customer_managed_key) == 0
     error_message = "Removing CMK configuration must not send Microsoft.Storage or take ownership of key selection."
   }
   providers = {
